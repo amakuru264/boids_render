@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Boids Offline Renderer</title>
+<style>
+body{
+  margin:0;
+  background:#111;
+  font-family:sans-serif;
+  color:#fff;
+  display:flex;
+  justify-content:center;
+  align-items:center;
+  height:100vh;
+}
+.panel{
+  background:#222;
+  padding:20px;
+  border-radius:10px;
+  max-height:95vh;
+  overflow:auto;
+}
+input{ width:90px; margin:4px; }
+button{ margin-top:12px; padding:10px 18px; font-size:16px; cursor:pointer; }
+.row{ margin-bottom:6px; }
+label{ display:inline-block; width:110px; }
+</style>
+</head>
+<body>
+
+<div class="panel">
+
+  <div class="row"><label>Seconds</label><input id="durationInput" type="number" value="10"></div>
+
+  <div class="row"><label>Align</label><input id="alignInput" type="number" step="0.1" value="1"></div>
+  <div class="row"><label>Cohesion</label><input id="cohesionInput" type="number" step="0.1" value="1"></div>
+  <div class="row"><label>Separation</label><input id="separationInput" type="number" step="0.1" value="1.2"></div>
+  <div class="row"><label>Perception</label><input id="perceptionInput" type="number" value="60"></div>
+  <div class="row"><label>MaxSpeed</label><input id="maxSpeedInput" type="number" step="0.1" value="3"></div>
+  <div class="row"><label>MaxForce</label><input id="maxForceInput" type="number" step="0.01" value="0.05"></div>
+
+  <div class="row"><label>Point Size</label><input id="pointSizeInput" type="number" step="0.5" value="1"></div>
+
+  <hr>
+
+  <div class="row"><label>Background</label><input id="bgColorInput" type="color" value="#e9e9e9"></div>
+  <div class="row"><label>Frame</label><input id="frameColorInput" type="color" value="#000000"></div>
+  <div class="row"><label>Point</label><input id="pointColorInput" type="color" value="#e9e9e9"></div>
+
+  <button id="renderBtn">Render 1920×1080</button>
+
+</div>
+
+<script>
+
+const VIDEO_WIDTH = 1920;
+const VIDEO_HEIGHT = 1080;
+const FRAME_SIZE = 400;
+const FPS = 60;
+const BOID_COUNT = 600;
+
+class Boid{
+  constructor(){
+    this.position=[Math.random()*FRAME_SIZE,Math.random()*FRAME_SIZE];
+    const a=Math.random()*Math.PI*2;
+    this.velocity=[Math.cos(a),Math.sin(a)];
+    this.acceleration=[0,0];
+  }
+  edges(){
+    if(this.position[0]<0) this.position[0]+=FRAME_SIZE;
+    if(this.position[0]>FRAME_SIZE) this.position[0]-=FRAME_SIZE;
+    if(this.position[1]<0) this.position[1]+=FRAME_SIZE;
+    if(this.position[1]>FRAME_SIZE) this.position[1]-=FRAME_SIZE;
+  }
+  applyForce(f){
+    this.acceleration[0]+=f[0];
+    this.acceleration[1]+=f[1];
+  }
+  update(params){
+    this.velocity[0]+=this.acceleration[0];
+    this.velocity[1]+=this.acceleration[1];
+    const v=Math.hypot(this.velocity[0],this.velocity[1]);
+    if(v>params.maxSpeed){
+      this.velocity[0]=this.velocity[0]/v*params.maxSpeed;
+      this.velocity[1]=this.velocity[1]/v*params.maxSpeed;
+    }
+    this.position[0]+=this.velocity[0];
+    this.position[1]+=this.velocity[1];
+    this.acceleration=[0,0];
+  }
+}
+
+function torusDelta(a,b){
+  let dx=b[0]-a[0];
+  let dy=b[1]-a[1];
+  if(dx>FRAME_SIZE/2) dx-=FRAME_SIZE;
+  if(dx<-FRAME_SIZE/2) dx+=FRAME_SIZE;
+  if(dy>FRAME_SIZE/2) dy-=FRAME_SIZE;
+  if(dy<-FRAME_SIZE/2) dy+=FRAME_SIZE;
+  return{dx,dy};
+}
+
+function limitForce(x,y,maxForce){
+  const m=Math.hypot(x,y);
+  if(m>maxForce) return [x/m*maxForce,y/m*maxForce];
+  return [x,y];
+}
+
+function stepBoids(boids,params){
+  for(const b of boids){
+    let ax=0,ay=0,cx=0,cy=0,sx=0,sy=0,count=0;
+    for(const o of boids){
+      if(o===b) continue;
+      const {dx,dy}=torusDelta(b.position,o.position);
+      const d=Math.hypot(dx,dy);
+      if(d<params.perceptionRadius){
+        ax+=o.velocity[0];
+        ay+=o.velocity[1];
+        cx+=b.position[0]+dx;
+        cy+=b.position[1]+dy;
+        if(d<params.perceptionRadius/2){
+          sx-=dx/d;
+          sy-=dy/d;
+        }
+        count++;
+      }
+    }
+    if(count>0){
+      ax/=count; ay/=count;
+      let l=Math.hypot(ax,ay);
+      ax=(ax/l)*params.maxSpeed-b.velocity[0];
+      ay=(ay/l)*params.maxSpeed-b.velocity[1];
+      [ax,ay]=limitForce(ax,ay,params.maxForce);
+
+      cx/=count; cy/=count;
+      cx-=b.position[0]; cy-=b.position[1];
+      l=Math.hypot(cx,cy);
+      cx=(cx/l)*params.maxSpeed-b.velocity[0];
+      cy=(cy/l)*params.maxSpeed-b.velocity[1];
+      [cx,cy]=limitForce(cx,cy,params.maxForce);
+
+      l=Math.hypot(sx,sy);
+      if(l>0){
+        sx=(sx/l)*params.maxSpeed-b.velocity[0];
+        sy=(sy/l)*params.maxSpeed-b.velocity[1];
+        [sx,sy]=limitForce(sx,sy,params.maxForce);
+      }
+
+      b.applyForce([ax*params.align,ay*params.align]);
+      b.applyForce([cx*params.cohesion,cy*params.cohesion]);
+      b.applyForce([sx*params.separation,sy*params.separation]);
+    }
+  }
+  for(const b of boids){ b.update(params); b.edges(); }
+}
+
+document.getElementById("renderBtn").onclick=()=>{
+
+  const params={
+    align:parseFloat(document.getElementById("alignInput").value),
+    cohesion:parseFloat(document.getElementById("cohesionInput").value),
+    separation:parseFloat(document.getElementById("separationInput").value),
+    perceptionRadius:parseFloat(document.getElementById("perceptionInput").value),
+    maxSpeed:parseFloat(document.getElementById("maxSpeedInput").value),
+    maxForce:parseFloat(document.getElementById("maxForceInput").value)
+  };
+
+  const duration=parseFloat(document.getElementById("durationInput").value);
+  const pointSize=parseFloat(document.getElementById("pointSizeInput").value);
+  const bgColor=document.getElementById("bgColorInput").value;
+  const frameColor=document.getElementById("frameColorInput").value;
+  const pointColor=document.getElementById("pointColorInput").value;
+
+  const TOTAL_FRAMES=FPS*duration;
+
+  const canvas=document.createElement("canvas");
+  canvas.width=VIDEO_WIDTH;
+  canvas.height=VIDEO_HEIGHT;
+  const ctx=canvas.getContext("2d");
+
+  const stream=canvas.captureStream(FPS);
+  const recorder=new MediaRecorder(stream,{mimeType:"video/webm;codecs=vp9"});
+  const chunks=[];
+
+  recorder.ondataavailable=e=>{if(e.data.size>0)chunks.push(e.data);};
+  recorder.onstop=()=>{
+    const blob=new Blob(chunks,{type:"video/webm"});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement("a");
+    a.href=url;
+    a.download="boids_render.webm";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  recorder.start();
+
+  const boids=[];
+  for(let i=0;i<BOID_COUNT;i++)boids.push(new Boid());
+
+  const centerX=(VIDEO_WIDTH-FRAME_SIZE)/2;
+  const centerY=(VIDEO_HEIGHT-FRAME_SIZE)/2;
+
+  let frame=0;
+
+  function render(){
+    ctx.fillStyle=bgColor;
+    ctx.fillRect(0,0,VIDEO_WIDTH,VIDEO_HEIGHT);
+
+    ctx.fillStyle=frameColor;
+    ctx.fillRect(centerX,centerY,FRAME_SIZE,FRAME_SIZE);
+
+    stepBoids(boids,params);
+
+    ctx.fillStyle=pointColor;
+    for(const b of boids){
+      ctx.beginPath();
+      ctx.arc(centerX+b.position[0],centerY+b.position[1],pointSize,0,Math.PI*2);
+      ctx.fill();
+    }
+
+    frame++;
+    if(frame<TOTAL_FRAMES){
+      requestAnimationFrame(render);
+    }else{
+      recorder.stop();
+    }
+  }
+
+  render();
+};
+
+</script>
+</body>
+</html>
